@@ -305,22 +305,25 @@ to open, and it bounds memory on the 2-vCPU host this is developed on.
 
 ### Measured throughput vs. concurrency
 
-40 requests against `1.1.1.1:443` from the ci15 guest (LinuxONE III, machine type
-9175, 2 vCPU), via `./netcross -requests 40 -concurrency N`:
+40 requests against `1.1.1.1:443` from the LinuxONE III guest this is developed
+on (machine type 9175, 2 vCPU), via `./netcross -requests 40 -concurrency N`.
+Re-measured on 2026-11-30 against the current binary:
 
 | Concurrency | P50 (ms) | P90 (ms) | P99 (ms) | req/s |
 |---:|---:|---:|---:|---:|
-| 1 | 83.66 | 89.65 | 131.75 | 11.7 |
-| 2 | 80.88 | 89.08 | 131.57 | 23.6 |
-| 4 | 85.33 | 91.91 | 119.06 | 43.7 |
-| 8 | 92.02 | 105.34 | 199.52 | 76.8 |
-| 16 | 86.88 | 96.28 | 123.72 | 147.4 |
+| 1 | 61.06 | 73.98 | 106.70 | 15.5 |
+| 2 | 62.38 | 80.98 | 85.24 | 30.5 |
+| 4 | 61.69 | 82.47 | 89.47 | 58.2 |
+| 8 | 62.95 | 70.28 | 77.61 | 114.4 |
+| 16 | 68.34 | 79.54 | 98.99 | 187.7 |
 
-Throughput scales close to linearly to 16 in-flight requests while P50 stays
-flat within ~10%: the round trip is dominated by the ~80 ms path to the anycast
-edge, not by the guest. P99 is the column that moves — at concurrency 8 it hits
-199 ms, roughly 2.4× the median, which is the shape you expect when a single
-request loses a scheduling race on a shared LPAR.
+Throughput scales close to linearly to 16 in-flight requests — 15.5 req/s on one
+connection to 187.7 req/s on sixteen, a 12× gain — while P50 moves only from
+61.1 ms to 68.3 ms (+12%): the round trip is dominated by the ~60 ms path to the
+anycast edge, not by the guest. P99 is the column that moves — on a single
+connection it reaches 107 ms, 1.75× the median, which is the shape you expect
+when a request loses a scheduling race on a shared LPAR, and the pool absorbs it
+as concurrency rises (77.6 ms at 8).
 
 ### Percentiles, not means
 
@@ -338,15 +341,15 @@ resolvers:
 
 ```
 TARGET               OK/REQ   P50 ms   P90 ms   P99 ms      req/s
-cloudflare-dns        50/50    85.88   100.10   116.27       83.0
-google-dns            50/50    83.07    94.73   111.74       85.5
-quad9-dns             50/50    39.03    43.29    66.97      183.5
+cloudflare-dns        50/50    64.98    76.53    83.06      110.8
+google-dns            50/50    47.93    58.09    64.01      146.8
+quad9-dns             50/50    26.26    44.89    66.73      247.0
 
 Phase breakdown (p50, milliseconds)
   TARGET                  TCP        TLS       TTFB      OTHER      TOTAL
-  cloudflare-dns         8.40      10.41      25.29      36.94      85.88
-  google-dns             9.95      17.57      11.17      42.49      83.07
-  quad9-dns             12.25      13.70      12.42       0.04      39.03
+  cloudflare-dns         4.05       6.60      23.43      25.82      64.98
+  google-dns             3.58      12.02       5.57      25.23      47.93
+  quad9-dns              7.96       9.54       7.69       0.05      26.26
 ```
 
 `OTHER` is the residual between the total and the four measured phases — the
@@ -358,12 +361,12 @@ slow intermediary).
 
 Two things this table shows that a single averaged number would hide:
 
-- Quad9's edge answers in 39 ms while Cloudflare's takes 86 ms from this host,
-  but the *handshake* is not the difference — Quad9's TCP (12.25 ms) and TLS
-  (13.70 ms) are the slowest of the three. The gap is Cloudflare's 25 ms TTFB
-  plus a 37 ms residual.
-- Google's TLS handshake is 17.6 ms against Quad9's 13.7 ms for a similar
-  ~10–12 ms RTT, i.e. roughly one extra round trip, consistent with a session
+- Quad9's edge answers in 26 ms while Cloudflare's takes 65 ms from this host,
+  but the *handshake* is not the difference — Quad9's TCP (7.96 ms) and TLS
+  (9.54 ms) are the slowest of the three. The gap is Cloudflare's 23 ms TTFB
+  plus a 26 ms residual.
+- Google's TLS handshake is 12.0 ms against a 3.6 ms TCP connect on the same
+  ~4 ms path, i.e. roughly two extra round trips, consistent with a session
   ticket not being reused on a fresh connection.
 
 ### A note on HTTP/2
@@ -442,9 +445,9 @@ advertised but slower or unusable:
 ```
 Address family reachability
   TARGET             IPv4   IPv6     v4 RTT     v6 RTT
-  cloudflare-dns      yes      -    8.40 ms          -
-  google-dns          yes      -    9.79 ms          -
-  quad9-dns           yes      -   12.03 ms          -
+  cloudflare-dns      yes      -    3.88 ms          -
+  google-dns          yes      -    4.08 ms          -
+  quad9-dns           yes      -    7.86 ms          -
 ```
 
 ---
@@ -567,14 +570,15 @@ verify that pairing rather than trusting it.
 
 ```console
 $ go test ./... -count=1
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/endian     0.015s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/exporter   0.393s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/jitter     0.006s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/netbench   0.474s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/sysinfo    0.001s
+ok   github.com/CHENBai-yi/netcross-s390x                0.003s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/endian     0.032s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/exporter   0.398s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/jitter     0.002s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/netbench   0.476s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/sysinfo    0.004s
 ```
 
-123 tests across five packages. The `pkg/endian` tests assert against **literal
+234 test and benchmark functions across six packages. The `pkg/endian` tests assert against **literal
 byte vectors** — including a CRC-32C computed independently of the package — and
 not only round-trips, because a round-trip test passes on a little-endian host
 that reads back its own mistakes. Network tests use real `httptest` listeners
@@ -585,17 +589,16 @@ rather than a mocked `RoundTripper`, since the phase timings come from
 
 ```console
 $ go test ./pkg/endian/ -run=XXX -bench=. -benchtime=200x
-BenchmarkBufferPutUint64-2      200      6358 ns/op
-BenchmarkBufferGetUint32-2      200      4118 ns/op
-BenchmarkEndianCheck-2          200       235.0 ns/op
-BenchmarkFrameEncode-2          200       127.9 ns/op    4002.50 MB/s
-BenchmarkFrameDecode-2          200       201.1 ns/op    2546.31 MB/s
+BenchmarkBufferPutUint64-2      200      6158 ns/op
+BenchmarkBufferGetUint32-2      200      3730 ns/op
+BenchmarkEndianCheck-2          200       241.1 ns/op
+BenchmarkFrameEncode-2          200       195.3 ns/op    2621.07 MB/s
+BenchmarkFrameDecode-2          200       190.6 ns/op    2685.62 MB/s
 ```
 
-Frame encode sustains ~4 GB/s on a single s390x vCPU including the CRC-32C,
-which is why the checksum is not a throughput concern for a telemetry path.
-
----
+Frame encode sustains ~2.6 GB/s on a single s390x vCPU including the CRC-32C
+(decode is the same order, ~2.7 GB/s), which is why the checksum is not a
+throughput concern for a telemetry path.
 
 ---
 
