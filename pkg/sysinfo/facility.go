@@ -204,10 +204,18 @@ func (f FacilitySet) HasDecimalFloatingPoint() bool { return f.Has(42) }
 // installed. Without it the NNPA vector instructions trap.
 func (f FacilitySet) HasNNPA() bool { return f.Has(165) }
 
-// HasSIE reports whether facility 5 (Supervisor Instruction Execution, SIE)
-// is installed. Without it the SIE and SIE-assisted virtualisation
-// instructions trap.
-func (f FacilitySet) HasSIE() bool { return f.Has(5) }
+// HasIDTERegionTable reports whether facility 5 (IDTE Region-Table-Clearing
+// Facility) is installed.
+//
+// STFLE bit 5 is the IDTE selective TLB region-table-clearing facility, not
+// Supervisor Instruction Execution (SIE). SIE is not an STFLE facility at all:
+// QEMU's canonical STFL assignment (target/s390x/cpu_features_def.h.inc,
+// DEF_FEAT(IDTE_REGION, "idter", STFL, 5, ...)) and IBM's facility list both
+// name bit 5 as IDTE, and Linux sets HWCAP_S390_SIE from SCLP SIE-format-2
+// support (sclp.has_sief2). Modelling bit 5 as SIE made the capability audit
+// report a contradiction that was a bug in this model, not a kernel quirk, so
+// the predicate now names the facility bit 5 actually is.
+func (f FacilitySet) HasIDTERegionTable() bool { return f.Has(5) }
 
 // HasGuardedStorage reports whether facility 133 (Guarded Storage Facility)
 // is installed. Without it the guarded-storage instructions (LGG, LGSC,
@@ -229,7 +237,7 @@ type FacilitySummary struct {
 	VectorEnhancement2  bool
 	NNPA                bool
 	DFP                 bool
-	SIE                 bool
+	IDTERegionTable     bool
 	GuardedStorage      bool
 	MSA5                bool
 }
@@ -244,7 +252,7 @@ func (f FacilitySet) Summary() FacilitySummary {
 		VectorEnhancement2:  f.HasVectorEnhancement2(),
 		NNPA:                f.HasNNPA(),
 		DFP:                 f.HasDecimalFloatingPoint(),
-		SIE:                 f.HasSIE(),
+		IDTERegionTable:     f.HasIDTERegionTable(),
 		GuardedStorage:      f.HasGuardedStorage(),
 		MSA5:                f.HasMSA(5),
 	}
@@ -252,7 +260,7 @@ func (f FacilitySet) Summary() FacilitySummary {
 
 // String renders the summary as a single CLI line.
 func (s FacilitySummary) String() string {
-	return fmt.Sprintf("facilities=%d words=%d vector=%t vpd=%t ve2=%t nnpa=%t dfp=%t sie=%t gs=%t msa5=%t",
+	return fmt.Sprintf("facilities=%d words=%d vector=%t vpd=%t ve2=%t nnpa=%t dfp=%t idte=%t gs=%t msa5=%t",
 		s.Total, s.Words, s.Vector, s.VectorPackedDecimal, s.VectorEnhancement2,
-		s.NNPA, s.DFP, s.SIE, s.GuardedStorage, s.MSA5)
+		s.NNPA, s.DFP, s.IDTERegionTable, s.GuardedStorage, s.MSA5)
 }

@@ -20,15 +20,23 @@ package sysinfo
 // facility, so STFLE has the bit but elf_hwcap never advertises it (and the
 // `features` line therefore does not name it). A kernel may mask a facility it
 // knows about (booting with "novx" clears HWCAP_S390_VXRS even though STFLE
-// 129 is installed). Conversely HWCAP can claim something STFLE cannot
-// express: HWCAP_S390_SIE is derived from SCLP SIE-format-2 support, not from
-// an STFLE bit. HWCAP_S390_DFP additionally requires the PFPO facility (44),
-// so STFLE 42 alone is not enough.
+// 129 is installed). Conversely some capabilities live in only one view at all:
+// HWCAP_S390_SIE is derived from SCLP SIE-format-2 support (sclp.has_sief2),
+// not from any STFLE bit, and HWCAP_S390_DFP additionally requires the PFPO
+// facility (44), so STFLE 42 alone is not enough.
 //
 // Because none of those situations is a fault, CrossCheck only reports. It
 // never panics, never mutates the profile, and never "corrects" one view to
 // match another. A non-empty Audit is a prompt to look at the kernel and
 // machine model, not an error.
+//
+// A capability is either STFLE-expressible -- it has a facility number that
+// the bitmap can carry -- or HWCAP-only. Only the STFLE-expressible rows are
+// compared against the bitmap and counted in Checked, because an HWCAP-only
+// capability has no STFLE bit to disagree with; it is recorded in
+// Audit.HWCAPOnly instead. Conflating the two classes (as this package once did
+// by modelling SIE as STFLE bit 5) manufactures a contradiction out of a
+// modelling error, which is exactly what the HWCAPOnly flag prevents.
 
 import (
 	"fmt"
@@ -52,18 +60,24 @@ func (c Contradiction) String() string {
 		c.Subject, c.Features, c.Facilities, c.HWCAP, c.Detail)
 }
 
-// Audit is the result of CrossCheck. Checked is the number of capabilities
-// that had a features token and were therefore fully compared; Contradictions
-// holds only the rows where the STFLE and HWCAP views disagreed.
+// Audit is the result of CrossCheck. Checked is the number of STFLE-expressible
+// capabilities that had a features token and were therefore fully compared;
+// Contradictions holds only the rows where the STFLE and HWCAP views disagreed.
+// HWCAPOnly lists the capabilities that exist only in the kernel view and have
+// no STFLE bit to compare against; they are neither counted nor checked.
 type Audit struct {
 	Checked        int             `json:"checked"`
 	Contradictions []Contradiction `json:"contradictions,omitempty"`
+	HWCAPOnly      []string        `json:"hwcap_only,omitempty"`
 }
 
 // String renders the audit summary followed by one line per contradiction.
 func (a Audit) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "capability audit: %d checked, %d contradictions", a.Checked, len(a.Contradictions))
+	if len(a.HWCAPOnly) > 0 {
+		fmt.Fprintf(&b, ", %d hwcap-only (%s)", len(a.HWCAPOnly), strings.Join(a.HWCAPOnly, ", "))
+	}
 	for _, c := range a.Contradictions {
 		b.WriteString("\n  ")
 		b.WriteString(c.String())
@@ -76,14 +90,17 @@ func (a Audit) String() string {
 // Feature is the token on /proc/cpuinfo's `features` line. Facility is the
 // z/Architecture STFLE facility number that installs the capability (the same
 // number /proc/cpuinfo prints on its `facilities` line), not a HWCAP bit
-// number. HWCAP is the AT_HWCAP token; Note is extra context shown only when
-// the row contradicts.
+// number. HWCAPOnly marks a capability that has no STFLE representation at all:
+// its Facility is then meaningless and the row is listed rather than compared.
+// HWCAP is the AT_HWCAP token; Note is extra context shown only when the row
+// contradicts.
 type capability struct {
-	Name     string
-	Feature  string
-	Facility int
-	HWCAP    string
-	Note     string
+	Name      string
+	Feature   string
+	Facility  int
+	HWCAP     string
+	HWCAPOnly bool
+	Note      string
 }
 
 // capabilities is deliberately data, not a switch: adding a capability is one
@@ -102,16 +119,14 @@ type capability struct {
 //	sort 150  HWCAP bit 17
 //	nnpa 165  HWCAP bit 20
 //
-// sie is the exception. The kernel derives HWCAP_S390_SIE from SCLP
-// SIE-format-2 support (sclp.has_sief2), not from an STFLE bit, and STFLE bit
-// 5 is canonically IDTE region-table clearing. This project's FacilitySet
-// models SIE as bit 5 (see HasSIE), so the audit uses that mapping and says in
-// the Detail that it is a proxy: the row exists to surface the historical
-// `features: sie` vs missing-bit-5 mismatch on the development host, not to
-// assert that STFLE bit 5 is SIE.
+// sie is HWCAP-only. The kernel derives HWCAP_S390_SIE from SCLP SIE-format-2
+// support (sclp.has_sief2), not from an STFLE bit; STFLE bit 5 is canonically
+// the IDTE region-table-clearing facility (see FacilitySet.HasIDTERegionTable),
+// so there is no STFLE number that could ever be compared against it. The row
+// records that fact instead of manufacturing a contradiction.
 var capabilities = []capability{
-	{Name: "sie", Feature: "sie", Facility: 5, HWCAP: "sie",
-		Note: "HWCAP_S390_SIE reflects SCLP SIE-format-2 support; STFLE bit 5 is the project's SIE proxy"},
+	{Name: "sie", Feature: "sie", HWCAP: "sie", HWCAPOnly: true,
+		Note: "HWCAP_S390_SIE reflects SCLP SIE-format-2 support; SIE is not an STFLE facility"},
 	{Name: "vx", Feature: "vx", Facility: 129, HWCAP: "vx",
 		Note: "HWCAP_VXRS reflects MACHINE_HAS_VX, which booting with novx clears"},
 	{Name: "vxd", Feature: "vxd", Facility: 134, HWCAP: "vxd"},
@@ -153,11 +168,15 @@ func contradictionDetail(c capability, facilities, hwcap bool) string {
 // CrossCheck compares the features, STFLE facility and HWCAP views of every
 // capability in the table.
 //
-// A capability is compared only when its token is present on the features
-// line: without that token there are not three representations to compare,
-// and a synthetic or partial profile should not produce noise. Checked counts
-// those fully compared rows. A row is reported only when the STFLE bit and the
-// HWCAP bit disagree; agreement of all three produces nothing.
+// An STFLE-expressible capability is compared only when its token is present on
+// the features line: without that token there are not three representations to
+// compare, and a synthetic or partial profile should not produce noise. Checked
+// counts those fully compared rows. A row is reported only when the STFLE bit
+// and the HWCAP bit disagree; agreement of all three produces nothing.
+//
+// HWCAP-only capabilities are handled separately: when their token is present
+// they are recorded in Audit.HWCAPOnly, never counted and never contradicted,
+// because there is no STFLE bit they could disagree with.
 func CrossCheck(p HardwareProfile, h HWCAP) Audit {
 	features := p.FeatureSet
 	if features == nil && p.Features != "" {
@@ -170,6 +189,11 @@ func CrossCheck(p HardwareProfile, h HWCAP) Audit {
 		if !features.Has(c.Feature) {
 			continue
 		}
+		if c.HWCAPOnly {
+			a.HWCAPOnly = append(a.HWCAPOnly, c.Name)
+			continue
+		}
+
 		a.Checked++
 
 		facilityOK := p.Facilities.Has(c.Facility)

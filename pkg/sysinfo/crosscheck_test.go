@@ -22,43 +22,67 @@ func agreedHWCAP() HWCAP {
 
 func TestCrossCheckAgreement(t *testing.T) {
 	features := "sie vx vxd vxe vxe2 dfp gs sort nnpa"
-	facilities := []int{5, 42, 129, 133, 134, 135, 148, 150, 165}
+	// sie is HWCAP-only, so it has no facility number to install; the STFLE
+	// list carries only the eight STFLE-expressible capabilities.
+	facilities := []int{42, 129, 133, 134, 135, 148, 150, 165}
 
 	a := CrossCheck(auditProfile(features, facilities...), agreedHWCAP())
-	if a.Checked != 9 {
-		t.Errorf("Checked = %d, want 9", a.Checked)
+	if a.Checked != 8 {
+		t.Errorf("Checked = %d, want 8", a.Checked)
 	}
 	if len(a.Contradictions) != 0 {
 		t.Fatalf("unexpected contradictions:\n%s", a.String())
 	}
-	if got := a.String(); !strings.Contains(got, "9 checked, 0 contradictions") {
-		t.Errorf("String() = %q, want a clean summary", got)
+	if len(a.HWCAPOnly) != 1 || a.HWCAPOnly[0] != "sie" {
+		t.Errorf("HWCAPOnly = %v, want [sie]", a.HWCAPOnly)
+	}
+	got := a.String()
+	for _, want := range []string{"8 checked, 0 contradictions", "1 hwcap-only (sie)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("String() = %q, want it to contain %q", got, want)
+		}
 	}
 }
 
-func TestCrossCheckRealWorldSIE(t *testing.T) {
-	// This is the development host's shape: the kernel advertises HWCAP_SIE
-	// and prints "sie" on the features line, while the STFLE bitmap has a
-	// hole at bit 5. The audit must report it, with all three values.
+func TestCrossCheckSIEIsHWCAPOnly(t *testing.T) {
+	// The development host's shape: the kernel advertises HWCAP_SIE and prints
+	// "sie" on the features line, while STFLE has a hole at bit 5. That is not
+	// a contradiction -- SIE has no STFLE facility at all -- so the audit must
+	// list sie under HWCAP-only and report no contradiction for it.
 	a := CrossCheck(auditProfile("sie vx", 129), HWCAP{SIE: true, VX: true})
-	if a.Checked != 2 {
-		t.Errorf("Checked = %d, want 2", a.Checked)
+	if a.Checked != 1 {
+		t.Errorf("Checked = %d, want 1 (only vx is STFLE-expressible)", a.Checked)
 	}
-	if len(a.Contradictions) != 1 {
-		t.Fatalf("got %d contradictions, want 1:\n%s", len(a.Contradictions), a.String())
+	if len(a.Contradictions) != 0 {
+		t.Fatalf("got %d contradictions, want 0:\n%s", len(a.Contradictions), a.String())
 	}
+	if len(a.HWCAPOnly) != 1 || a.HWCAPOnly[0] != "sie" {
+		t.Fatalf("HWCAPOnly = %v, want [sie]", a.HWCAPOnly)
+	}
+	if !strings.Contains(a.String(), "1 hwcap-only (sie)") {
+		t.Errorf("String() = %q, want the hwcap-only clause", a.String())
+	}
+}
 
-	c := a.Contradictions[0]
-	if c.Subject != "sie" {
-		t.Errorf("Subject = %q, want sie", c.Subject)
+func TestCrossCheckNoVXContradiction(t *testing.T) {
+	// The real class of disagreement the audit exists for: STFLE installs the
+	// vector facility (129) but the kernel masked HWCAP_VXRS, the "novx" boot
+	// case. CrossCheck must still report this as a vx contradiction with
+	// facilities=present and hwcap=absent.
+	a := CrossCheck(auditProfile("vx", 129), HWCAP{})
+	if a.Checked != 1 || len(a.Contradictions) != 1 {
+		t.Fatalf("Checked=%d contradictions=%d, want 1 and 1:\n%s", a.Checked, len(a.Contradictions), a.String())
 	}
-	if c.Features != "present" || c.Facilities != "absent" || c.HWCAP != "present" {
-		t.Errorf("values = features=%q facilities=%q hwcap=%q, want present/absent/present",
+	c := a.Contradictions[0]
+	if c.Subject != "vx" {
+		t.Errorf("Subject = %q, want vx", c.Subject)
+	}
+	if c.Features != "present" || c.Facilities != "present" || c.HWCAP != "absent" {
+		t.Errorf("values = features=%q facilities=%q hwcap=%q, want present/present/absent",
 			c.Features, c.Facilities, c.HWCAP)
 	}
-
 	line := a.String()
-	for _, want := range []string{"sie", "features=present", "facilities=absent", "hwcap=present", "facility 5"} {
+	for _, want := range []string{"vx:", "features=present", "facilities=present", "hwcap=absent", "facility 129"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("rendered audit %q does not contain %q", line, want)
 		}
@@ -99,13 +123,17 @@ func TestCrossCheckFacilityWithoutHWCAP(t *testing.T) {
 
 func TestCrossCheckSkipsAbsentFeature(t *testing.T) {
 	// sie is true in HWCAP and false in facilities, but the features line does
-	// not name it. Without all three representations the row is not audited.
+	// not name it. Without its token the HWCAP-only row is not even listed, so
+	// the audit stays quiet about it.
 	a := CrossCheck(auditProfile("vx", 129), HWCAP{VX: true, SIE: true})
 	if a.Checked != 1 {
 		t.Errorf("Checked = %d, want 1 (only vx)", a.Checked)
 	}
 	if len(a.Contradictions) != 0 {
 		t.Fatalf("unexpected contradiction:\n%s", a.String())
+	}
+	if len(a.HWCAPOnly) != 0 {
+		t.Errorf("HWCAPOnly = %v, want empty (sie absent from features)", a.HWCAPOnly)
 	}
 	if strings.Contains(a.String(), "sie") {
 		t.Errorf("audit mentions sie despite it being absent from features: %s", a.String())

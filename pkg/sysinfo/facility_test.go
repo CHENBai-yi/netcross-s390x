@@ -134,8 +134,8 @@ func TestFacilityPredicates(t *testing.T) {
 	if !fs.HasNNPA() {
 		t.Error("HasNNPA() false, want true (facility 165)")
 	}
-	if !fs.HasSIE() {
-		t.Error("HasSIE() false, want true (facility 5)")
+	if !fs.HasIDTERegionTable() {
+		t.Error("HasIDTERegionTable() false, want true (facility 5)")
 	}
 	if !fs.HasGuardedStorage() {
 		t.Error("HasGuardedStorage() false, want true (facility 133)")
@@ -147,7 +147,7 @@ func TestFacilityPredicates(t *testing.T) {
 	empty := NewFacilitySet(nil)
 	if empty.HasVector() || empty.HasVectorPackedDecimal() || empty.HasVectorEnhancement1() ||
 		empty.HasVectorEnhancement2() || empty.HasDecimalFloatingPoint() || empty.HasNNPA() ||
-		empty.HasSIE() || empty.HasGuardedStorage() || empty.HasMessageSecurityAssist() {
+		empty.HasIDTERegionTable() || empty.HasGuardedStorage() || empty.HasMessageSecurityAssist() {
 		t.Error("a predicate returned true on an empty facility set")
 	}
 	for level := 1; level <= 5; level++ {
@@ -208,7 +208,7 @@ func TestFacilitySummary(t *testing.T) {
 		t.Errorf("Words = %d, want 4", s.Words)
 	}
 	if !s.Vector || !s.VectorPackedDecimal || !s.VectorEnhancement2 || !s.NNPA ||
-		!s.DFP || !s.SIE || !s.MSA5 {
+		!s.DFP || !s.IDTERegionTable || !s.MSA5 {
 		t.Errorf("summary flags not set: %+v", s)
 	}
 	if s.GuardedStorage {
