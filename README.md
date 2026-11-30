@@ -47,9 +47,21 @@ The project is standard-library only — no third-party modules, no `go.sum`.
 - **Mainframe hardware discovery** — parses `/proc/cpuinfo` for the machine type
   (`9175` on the guest this is developed on), the named feature list
   (`zarch msa vx vxe2 nnpa …`) and the numeric STFLE **facility bitmap**, which
-  is decoded into a `FacilitySet` so `HasVector()`, `HasNNPA()`, `HasSIE()` and
-  friends answer "will this instruction trap here" rather than "what string did
-  the kernel print".
+  is decoded into a `FacilitySet` so `HasVector()`, `HasNNPA()`,
+  `HasIDTERegionTable()` and friends answer "will this instruction trap here"
+  rather than "what string did the kernel print". The kernel's AT_HWCAP mask is
+  decoded from `/proc/self/auxv` and audited against the bitmap: the capability
+  audit compares the `features` token, the STFLE bit and the HWCAP bit for every
+  capability that has all three, and reports the ones that exist only in the
+  kernel view (such as `sie`, which comes from SCLP SIE-format-2 support, not
+  from an STFLE facility) separately rather than inventing a contradiction.
+- **EBCDIC payload rendering** — CP037 and CP500 single-byte code pages with
+  strict and lossy decode, encode, and a 16-byte-per-line hex dump whose text
+  column is the EBCDIC decoding. A frame captured from z/OS, CICS, IMS or MQ
+  reads as the text the mainframe meant, not as mojibake.
+- **Offline frame inspection** — `-inspect <hex|@file>` decodes NetCross wire
+  frames without a network: header fields, CRC verdict, TLV records, and the
+  payload rendered side by side as EBCDIC CP037 and printable ASCII.
 - **CI on three architectures** — `linux/amd64`, `linux/arm64`, `linux/s390x`
   builds plus a `gofmt` gate, `go vet` and a `-race` test run.
 
@@ -105,6 +117,12 @@ The project is standard-library only — no third-party modules, no `go.sum`.
 ./netcross -json                 # v0.2 spelling, still supported
 ```
 
+The JSON report carries two capability keys on top of the v0.2 shape:
+`capabilities` is the decoded AT_HWCAP names as an array, and
+`capability_audit` is the cross-check object (`checked`, `contradictions`,
+`hwcap_only`). Both are additive; existing consumers of `hardware`, `report`
+and `targets` keep parsing.
+
 ### 4. Prometheus exposition to stdout
 
 ```bash
@@ -139,6 +157,7 @@ curl -s http://localhost:9100/metrics | head -40
 | `-insecure` | `false` | Skip TLS verification |
 | `-listen` | `""` | Serve metrics on this address instead of probing once |
 | `-interval` | `15` | Exporter poll period, seconds |
+| `-inspect` | `""` | Decode NetCross wire frames from a hex string or `@file` and exit |
 | `-version` | `false` | Print version and exit |
 
 ---
@@ -237,6 +256,43 @@ the cursor where it was; a `uint32` length prefix is checked against
 `MaxVarintPayload` (16 MiB) *before* allocating, so a hostile `0xFFFFFFFF`
 prefix returns `ErrLengthOverflow` instead of attempting a 4 GiB `make()` that
 would OOM-kill a 2-vCPU guest.
+
+### Inspecting a captured frame
+
+`-inspect` decodes a frame you already have — a hex string pasted from a
+`tcpdump -x` dump, or `@path` for a file of raw bytes — with no network
+involved. It reports the header fields, the CRC verdict, the TLV records when
+the payload parses as TLV, and renders the payload twice: as EBCDIC CP037 and
+as printable ASCII, so a peer that sent text is distinguishable from one that
+sent binary. Run on the guest against the `MsgProbeResp` frame from the
+previous section:
+
+```
+$ ./netcross -inspect "4e 43 52 53 01 01 00 02 00 00 00 01 00 00 00 21 \
+    27 1d a3 f9 00 01 00 0b 31 2e 31 2e 31 2e 31 3a 34 34 33 \
+    00 02 00 08 00 00 00 00 02 53 8c f0 00 03 00 02 00 c8"
+frame: sequence=1 type=probe_response flags=0x01 payload=33 bytes
+  crc: ok (0x271da3f9)
+  tlv: 3 record(s)
+    - 0x0001=1.1.1.1:443
+    - latency_ns=39030000
+    - status=200
+  payload as EBCDIC CP037:
+    00000000  00 01 00 0B 31 2E 31 2E  31 2E 31 3A 34 34 33 00 |................|
+    00000010  02 00 08 00 00 00 00 02  53 8C F0 00 03 00 02 00 |........ëð0.....|
+    00000020  C8                                               |H               |
+  payload as printable ASCII:
+    00000000  00 01 00 0B 31 2E 31 2E  31 2E 31 3A 34 34 33 00 |....1.1.1.1:443.|
+    00000010  02 00 08 00 00 00 00 02  53 8C F0 00 03 00 02 00 |........S.......|
+    00000020  C8                                               |.|
+```
+
+The TLV target value is UTF-8, so the ASCII column shows `1.1.1.1:443`
+verbatim while the EBCDIC column shows dots — that difference is the signal: a
+payload whose EBCDIC column reads cleanly was written by a mainframe peer in
+EBCDIC. A CRC mismatch prints `crc: MISMATCH expected 0x…, computed 0x…` and
+still renders the payload, and exits `1`; malformed hex is a usage error and
+exits `2`.
 
 ---
 
