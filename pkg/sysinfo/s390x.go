@@ -11,14 +11,16 @@ import (
 
 // HardwareProfile summarizes mainframe hardware specifications.
 type HardwareProfile struct {
-	Arch           string      `json:"arch"`
-	NumCPU         int         `json:"num_cpu"`
-	MachineType    string      `json:"machine_type"`
-	Features       string      `json:"features"`
-	FeatureSet     FeatureSet  `json:"feature_set,omitempty"`
-	Facilities     FacilitySet `json:"facilities"`
-	FacilityCount  int         `json:"facility_count,omitempty"`
-	Virtualization string      `json:"virtualization"`
+	Arch            string      `json:"arch"`
+	NumCPU          int         `json:"num_cpu"`
+	MachineType     string      `json:"machine_type"`
+	Features        string      `json:"features"`
+	FeatureSet      FeatureSet  `json:"feature_set,omitempty"`
+	Facilities      FacilitySet `json:"facilities"`
+	FacilityCount   int         `json:"facility_count,omitempty"`
+	Virtualization  string      `json:"virtualization"`
+	HWCAP           *HWCAP      `json:"hwcap,omitempty"`
+	CapabilityAudit *Audit      `json:"capability_audit,omitempty"`
 }
 
 // ParseCPUInfo parses an s390x /proc/cpuinfo stream into a HardwareProfile.
@@ -83,7 +85,11 @@ func parseFacilityLine(s string) FacilitySet {
 	return NewFacilitySet(nums)
 }
 
-// GetHardwareProfile extracts s390x processor details from /proc/cpuinfo.
+// GetHardwareProfile extracts s390x processor details from /proc/cpuinfo,
+// then decodes AT_HWCAP from /proc/self/auxv and audits the two views against
+// the STFLE facility bitmap. A failure to read auxv is non-fatal: the profile
+// is still returned with HWCAP and CapabilityAudit nil, because a container or
+// seccomp sandbox may legitimately hide the auxiliary vector.
 func GetHardwareProfile() HardwareProfile {
 	p := HardwareProfile{
 		Arch:   runtime.GOARCH,
@@ -100,5 +106,11 @@ func GetHardwareProfile() HardwareProfile {
 	p = ParseCPUInfo(file)
 	p.Arch = runtime.GOARCH
 	p.NumCPU = runtime.NumCPU()
+
+	if hwcap, herr := GetHWCAP(); herr == nil {
+		p.HWCAP = &hwcap
+		audit := CrossCheck(p, hwcap)
+		p.CapabilityAudit = &audit
+	}
 	return p
 }
