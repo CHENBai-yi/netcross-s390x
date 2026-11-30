@@ -1,6 +1,7 @@
 package sysinfo
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -172,6 +173,16 @@ func TestCrossCheckLiveHost(t *testing.T) {
 	// Informational: the live profile must audit without panicking and find at
 	// least one comparable capability. The specific contradictions are a
 	// property of this kernel/LPAR and are only logged.
+	//
+	// The `features` and `facilities` lines this compares exist only on s390x.
+	// On amd64/arm64 there is no features line, so the audit would compare zero
+	// capabilities — that is a property of the architecture, not a regression,
+	// and the CI matrix runs this package on amd64. Gate the live half instead
+	// of asserting an s390x fact on every host.
+	if runtime.GOARCH != "s390x" {
+		t.Skipf("live capability audit is s390x-specific (GOARCH=%s)", runtime.GOARCH)
+	}
+
 	p := GetHardwareProfile()
 	h, err := GetHWCAP()
 	if err != nil {
