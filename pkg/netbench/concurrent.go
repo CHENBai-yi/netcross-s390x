@@ -187,6 +187,12 @@ type ConcurrentResult struct {
 	// samples, ordered by request sequence rather than completion order.
 	Jitter jitter.Metric  `json:"jitter"`
 	Errors map[string]int `json:"errors,omitempty"`
+
+	// samples is retained internally so an all-target aggregate can recompute
+	// distributions from observations instead of trying to merge percentiles.
+	// It is deliberately unexported: per-request data is an implementation
+	// detail and must not change the JSON compatibility surface.
+	samples []Sample
 }
 
 // Config controls a concurrent benchmark run.
@@ -277,6 +283,7 @@ func RunConcurrent(ctx context.Context, url string, cfg Config) ConcurrentResult
 	res.Duration = time.Since(start)
 
 	aggregate(&res, samples)
+	res.samples = samples
 	if res.Duration > 0 {
 		res.RPS = float64(len(samples)) / res.Duration.Seconds()
 	}
@@ -532,18 +539,38 @@ func RunMultiTarget(ctx context.Context, targets []string, cfg Config) []Concurr
 // what the Prometheus exporter reports for the "all targets" series.
 func AggregateTotal(results []ConcurrentResult) ConcurrentResult {
 	total := ConcurrentResult{Target: "all", Errors: map[string]int{}}
-	var dur time.Duration
+	var (
+		dur        time.Duration
+		allSamples []Sample
+	)
 	for _, r := range results {
+		dur += r.Duration
+		if r.samples != nil {
+			allSamples = append(allSamples, r.samples...)
+			continue
+		}
+		// Keep deterministic summary-only callers compatible. Production
+		// results always carry samples; synthetic/API callers may not.
 		total.Requests += r.Requests
 		total.Succeeded += r.Succeeded
 		total.Failed += r.Failed
 		total.RPS += r.RPS
-		dur += r.Duration
 		for k, v := range r.Errors {
 			total.Errors[k] += v
 		}
 	}
+
+	if len(allSamples) > 0 {
+		// Percentiles and RFC 3550 jitter are not mergeable from summaries.
+		// Re-aggregate the original observations in one deterministic set.
+		aggregate(&total, allSamples)
+		total.Target = "all"
+		total.samples = allSamples
+	}
 	total.Duration = dur
+	if total.Duration > 0 && total.Requests > 0 && len(allSamples) > 0 {
+		total.RPS = float64(total.Requests) / total.Duration.Seconds()
+	}
 	if total.Requests > 0 {
 		total.SuccessRate = float64(total.Succeeded) / float64(total.Requests) * 100
 	}

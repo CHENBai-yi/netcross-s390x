@@ -476,6 +476,33 @@ func TestAggregateTotal(t *testing.T) {
 	}
 }
 
+func TestAggregateTotalRetainsObservedDistributions(t *testing.T) {
+	in := []ConcurrentResult{
+		{Duration: time.Second, samples: []Sample{
+			{Seq: 1, OK: true, Phases: PhaseTiming{Total: 10 * time.Millisecond}},
+			{Seq: 2, OK: true, Phases: PhaseTiming{Total: 20 * time.Millisecond}},
+		}},
+		{Duration: time.Second, samples: []Sample{
+			{Seq: 1, OK: true, Phases: PhaseTiming{Total: 30 * time.Millisecond}},
+			{Seq: 2, OK: false, Err: "timeout"},
+		}},
+	}
+
+	got := AggregateTotal(in)
+	if got.Requests != 4 || got.Succeeded != 3 || got.Failed != 1 {
+		t.Fatalf("aggregate counts = %+v", got)
+	}
+	if got.Latency.Count != 3 || got.Latency.P50 != 20 || got.Latency.Max != 30 {
+		t.Fatalf("aggregate latency = %+v, want observations from all targets", got.Latency)
+	}
+	if got.Jitter.Samples != 3 || got.Jitter.LossPercent != 25 {
+		t.Fatalf("aggregate jitter = %+v", got.Jitter)
+	}
+	if got.RPS != 2 {
+		t.Fatalf("aggregate rps = %v, want 2 requests/s over 2 seconds", got.RPS)
+	}
+}
+
 func TestAggregateComputesJitterInSequenceOrder(t *testing.T) {
 	samples := []Sample{
 		{Seq: 3, OK: true, Phases: PhaseTiming{Total: 15 * time.Millisecond}},
