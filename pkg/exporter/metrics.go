@@ -306,6 +306,11 @@ func (e *Exporter) render(b *strings.Builder, snap Snapshot) {
 	b.WriteString("\n")
 
 	// --- per-phase timings ------------------------------------------------
+	writeHelp(b, "netcross_probe_jitter_seconds", "RFC 3550 smoothed variation of successful end-to-end latency", "gauge")
+	for _, r := range snap.Results {
+		fmt.Fprintf(b, "netcross_probe_jitter_seconds{target=%q} %.6f\n", r.Target, r.Jitter.JitterMs/1000)
+	}
+	b.WriteString("\n")
 	writeHelp(b, "netcross_tcp_connect_seconds", "TCP handshake duration (SYN to SYN-ACK)", "gauge")
 	for _, r := range snap.Results {
 		fmt.Fprintf(b, "netcross_tcp_connect_seconds{target=%q} %.6f\n", r.Target, r.TCP.P50/1000)

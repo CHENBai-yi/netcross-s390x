@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CHENBai-yi/netcross-s390x/pkg/jitter"
 	"github.com/CHENBai-yi/netcross-s390x/pkg/netbench"
 )
 
@@ -163,6 +164,19 @@ func TestExporterLatencyPercentiles(t *testing.T) {
 	// Seconds, not milliseconds: a localhost round trip is well under 1s.
 	if p99 > 5 {
 		t.Errorf("p99 = %f seconds, suspiciously large (units?)", p99)
+	}
+}
+
+func TestExporterJitterMetric(t *testing.T) {
+	e := NewExporterWithOptions(Options{})
+	e.WriteSnapshot([]netbench.ConcurrentResult{{
+		Target: "local",
+		Jitter: jitter.Metric{JitterMs: 2.5},
+	}}, nil)
+
+	body := scrape(t, e)
+	if got := labelledValue(t, body, "netcross_probe_jitter_seconds", "local"); got != 0.0025 {
+		t.Fatalf("jitter = %v seconds, want 0.0025", got)
 	}
 }
 

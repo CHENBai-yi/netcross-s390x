@@ -119,12 +119,12 @@ Frame encode sustains ~4 GB/s on a single s390x vCPU including the CRC-32C.
 
 ## 5. Test Suite
 
-123 tests across five packages:
+125 tests across five packages:
 
 | Package | Tests | Covers |
 | :--- | ---: | :--- |
 | `pkg/endian` | 55 | byte-order vectors, cursor codec, frame/TLV encode-decode, malformed input |
-| `pkg/netbench` | 41 | worker pool, phase timings, percentiles, IPv6, error classification |
-| `pkg/exporter` | 16 | metric surface, backwards compatibility, HELP/TYPE pairing, concurrency |
+| `pkg/netbench` | 42 | worker pool, phase timings, percentiles, jitter, IPv6, error classification |
+| `pkg/exporter` | 17 | metric surface, jitter, backwards compatibility, HELP/TYPE pairing, concurrency |
 | `pkg/sysinfo` | 10 | `/proc/net/if_inet6` parsing, dual-stack detection, hardware profile |
 | `pkg/jitter` | 1 | RFC 3550 jitter and MOS estimation |

@@ -476,6 +476,29 @@ func TestAggregateTotal(t *testing.T) {
 	}
 }
 
+func TestAggregateComputesJitterInSequenceOrder(t *testing.T) {
+	samples := []Sample{
+		{Seq: 3, OK: true, Phases: PhaseTiming{Total: 15 * time.Millisecond}},
+		{Seq: 1, OK: true, Phases: PhaseTiming{Total: 10 * time.Millisecond}},
+		{Seq: 4, OK: false, Err: "timeout"},
+		{Seq: 2, OK: true, Phases: PhaseTiming{Total: 12 * time.Millisecond}},
+	}
+
+	got := ConcurrentResult{Errors: map[string]int{}}
+	aggregate(&got, samples)
+	if got.Jitter.Samples != 3 {
+		t.Fatalf("jitter samples = %d, want 3", got.Jitter.Samples)
+	}
+	if got.Jitter.LossPercent != 25 {
+		t.Fatalf("jitter loss = %v, want 25%%", got.Jitter.LossPercent)
+	}
+	// Sequence order is 10ms, 12ms, 15ms. RFC 3550 smoothing gives
+	// 0.3046875ms; completion order would produce a different value.
+	if got.Jitter.JitterMs < 0.3046 || got.Jitter.JitterMs > 0.3048 {
+		t.Fatalf("jitter = %vms, want about 0.3047ms", got.Jitter.JitterMs)
+	}
+}
+
 func TestClassifyError(t *testing.T) {
 	cases := []struct {
 		err  error

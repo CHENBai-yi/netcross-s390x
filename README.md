@@ -454,7 +454,7 @@ Address family reachability
 
 ## 📊 Prometheus Metrics
 
-`netcross -listen :9100` serves `text/plain; version=0.0.4`. 39 metric families:
+`netcross -listen :9100` serves `text/plain; version=0.0.4`. 40 metric families:
 
 ### System & capability
 
@@ -485,6 +485,7 @@ Address family reachability
 | `netcross_probe_latency_p90_seconds` | gauge | 90th percentile |
 | `netcross_probe_latency_p99_seconds` | gauge | 99th percentile |
 | `netcross_probe_latency_max_seconds` | gauge | Slowest observed request |
+| `netcross_probe_jitter_seconds` | gauge | RFC 3550 smoothed variation of successful end-to-end latency |
 
 ### Phase timings `{target}`
 

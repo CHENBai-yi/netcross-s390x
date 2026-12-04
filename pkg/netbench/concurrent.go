@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/CHENBai-yi/netcross-s390x/pkg/jitter"
 )
 
 // PhaseTiming breaks a single request into the three stages a client actually
@@ -180,7 +182,10 @@ type ConcurrentResult struct {
 	OtherMean float64 `json:"other_mean_ms"`
 	// OtherP is the residual distribution, so a growing tail in the
 	// unexplained portion is visible rather than averaged away.
-	Other  Percentiles    `json:"other"`
+	Other Percentiles `json:"other"`
+	// Jitter is RFC 3550 smoothed variation of successful end-to-end latency
+	// samples, ordered by request sequence rather than completion order.
+	Jitter jitter.Metric  `json:"jitter"`
 	Errors map[string]int `json:"errors,omitempty"`
 }
 
@@ -464,6 +469,10 @@ func aggregate(res *ConcurrentResult, samples []Sample) {
 	tlsv := make([]float64, 0, len(samples))
 	ttfb := make([]float64, 0, len(samples))
 	other := make([]float64, 0, len(samples))
+	jitterSamples := make([]struct {
+		seq   int
+		delay time.Duration
+	}, 0, len(samples))
 
 	for _, s := range samples {
 		if s.OK {
@@ -474,6 +483,10 @@ func aggregate(res *ConcurrentResult, samples []Sample) {
 			tlsv = append(tlsv, ms(s.Phases.TLSHandshake))
 			ttfb = append(ttfb, ms(s.Phases.TTFB))
 			other = append(other, ms(s.Phases.Other()))
+			jitterSamples = append(jitterSamples, struct {
+				seq   int
+				delay time.Duration
+			}{seq: s.Seq, delay: s.Phases.Total})
 		} else {
 			res.Failed++
 			key := s.Err
@@ -483,6 +496,15 @@ func aggregate(res *ConcurrentResult, samples []Sample) {
 			res.Errors[key]++
 		}
 	}
+	sort.SliceStable(jitterSamples, func(i, j int) bool {
+		return jitterSamples[i].seq < jitterSamples[j].seq
+	})
+	delays := make([]time.Duration, len(jitterSamples))
+	for i, sample := range jitterSamples {
+		delays[i] = sample.delay
+	}
+	res.Jitter = jitter.Calculate(delays, len(samples))
+
 	if res.Succeeded > 0 {
 		res.DNSMean = dnsSum / float64(res.Succeeded)
 	}
