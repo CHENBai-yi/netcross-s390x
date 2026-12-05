@@ -222,6 +222,43 @@ func TestExporterThroughputAndConcurrency(t *testing.T) {
 	}
 }
 
+func TestExporterAggregateMetrics(t *testing.T) {
+	e, _ := newTestExporter(t)
+	body := scrape(t, e)
+
+	if got := labelledValue(t, body, "netcross_probe_success", "all"); got != 1 {
+		t.Fatalf("aggregate success = %v, want 1", got)
+	}
+	if got := labelledValue(t, body, "netcross_probe_success_rate", "all"); got != 1 {
+		t.Fatalf("aggregate success rate = %v, want 1", got)
+	}
+	if got := labelledValue(t, body, "netcross_probe_requests_per_second", "all"); got <= 0 {
+		t.Fatalf("aggregate rps = %v, want > 0", got)
+	}
+	for _, name := range []string{
+		"netcross_probe_latency_p50_seconds",
+		"netcross_probe_latency_p90_seconds",
+		"netcross_probe_latency_p99_seconds",
+		"netcross_probe_jitter_seconds",
+		"netcross_tcp_connect_p90_seconds",
+		"netcross_tcp_connect_p99_seconds",
+		"netcross_tls_handshake_p90_seconds",
+		"netcross_http_ttfb_p99_seconds",
+	} {
+		if !strings.Contains(body, name+`{target="all"}`) {
+			t.Errorf("aggregate metric %s is missing", name)
+		}
+	}
+	p50 := labelledValue(t, body, "netcross_probe_latency_p50_seconds", "all")
+	p99 := labelledValue(t, body, "netcross_probe_latency_p99_seconds", "all")
+	if p50 <= 0 || p99 < p50 {
+		t.Fatalf("aggregate latency p50=%v p99=%v, want positive and ordered", p50, p99)
+	}
+	if got := metricWithLabels(t, body, "netcross_phase_measured", `target="all",phase="tcp"`); got != 1 {
+		t.Fatalf("aggregate tcp phase measured = %v, want 1", got)
+	}
+}
+
 func TestExporterIPv6Metrics(t *testing.T) {
 	e, target := newTestExporter(t)
 	body := scrape(t, e)

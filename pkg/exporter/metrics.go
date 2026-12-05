@@ -524,6 +524,36 @@ func (e *Exporter) render(b *strings.Builder, snap Snapshot) {
 	}
 	b.WriteString("\n")
 
+	// --- aggregate series --------------------------------------------------
+	// Keep an explicit target=all series alongside per-target data. The
+	// aggregate is computed from raw observations by netbench.AggregateTotal,
+	// so these percentiles and RFC 3550 jitter are not averages of summaries.
+	a := snap.Total
+	fmt.Fprintf(b, "netcross_probe_success{target=\"all\"} %d\n", boolToInt(a.Failed == 0 && a.Requests > 0))
+	fmt.Fprintf(b, "netcross_probe_success_rate{target=\"all\"} %.4f\n", a.SuccessRate/100)
+	fmt.Fprintf(b, "netcross_probe_requests_per_second{target=\"all\"} %.2f\n", a.RPS)
+	fmt.Fprintf(b, "netcross_probe_latency_p50_seconds{target=\"all\"} %.6f\n", a.Latency.P50/1000)
+	fmt.Fprintf(b, "netcross_probe_latency_p90_seconds{target=\"all\"} %.6f\n", a.Latency.P90/1000)
+	fmt.Fprintf(b, "netcross_probe_latency_p99_seconds{target=\"all\"} %.6f\n", a.Latency.P99/1000)
+	fmt.Fprintf(b, "netcross_probe_latency_max_seconds{target=\"all\"} %.6f\n", a.Latency.Max/1000)
+	fmt.Fprintf(b, "netcross_probe_jitter_seconds{target=\"all\"} %.6f\n", a.Jitter.JitterMs/1000)
+	fmt.Fprintf(b, "netcross_tcp_connect_seconds{target=\"all\"} %.6f\n", a.TCP.P50/1000)
+	fmt.Fprintf(b, "netcross_tls_handshake_seconds{target=\"all\"} %.6f\n", a.TLS.P50/1000)
+	fmt.Fprintf(b, "netcross_http_ttfb_seconds{target=\"all\"} %.6f\n", a.TTFB.P50/1000)
+	for _, ph := range []struct {
+		name string
+		p    netbench.Percentiles
+	}{
+		{"tcp", a.TCP},
+		{"tls", a.TLS},
+		{"ttfb", a.TTFB},
+	} {
+		fmt.Fprintf(b, "netcross_phase_measured{target=\"all\",phase=%q} %d\n", ph.name, boolToInt(phaseMeasured(ph.p)))
+		fmt.Fprintf(b, "netcross_%s_p90_seconds{target=\"all\"} %.6f\n", phaseMetricName(ph.name), ph.p.P90/1000)
+		fmt.Fprintf(b, "netcross_%s_p99_seconds{target=\"all\"} %.6f\n", phaseMetricName(ph.name), ph.p.P99/1000)
+	}
+	b.WriteString("\n")
+
 	// --- scrape metadata ---------------------------------------------------
 	writeHelp(b, "netcross_last_collect_timestamp_seconds", "Unix time of the last completed collection cycle", "gauge")
 	if snap.At.IsZero() {
@@ -555,6 +585,19 @@ func boolToInt(v bool) int {
 // phase actually ran.
 func phaseMeasured(p netbench.Percentiles) bool {
 	return p.Max > 0
+}
+
+func phaseMetricName(phase string) string {
+	switch phase {
+	case "tcp":
+		return "tcp_connect"
+	case "tls":
+		return "tls_handshake"
+	case "ttfb":
+		return "http_ttfb"
+	default:
+		return phase
+	}
 }
 
 // endiannessName is a short tag for the system_info label, since the full
