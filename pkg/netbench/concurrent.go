@@ -254,6 +254,12 @@ func RunConcurrent(ctx context.Context, url string, cfg Config) ConcurrentResult
 	if cfg.Duration > 0 {
 		deadline = time.Now().Add(cfg.Duration)
 	}
+	runCtx := ctx
+	if !deadline.IsZero() {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
 
 	start := time.Now()
 	var wg sync.WaitGroup
@@ -272,7 +278,7 @@ func RunConcurrent(ctx context.Context, url string, cfg Config) ConcurrentResult
 				if cfg.Duration == 0 && int(n) > cfg.Requests {
 					return
 				}
-				s := doRequest(ctx, client, url, int(n), cfg.Timeout)
+				s := doRequest(runCtx, client, url, int(n), cfg.Timeout)
 				mu.Lock()
 				samples = append(samples, s)
 				mu.Unlock()

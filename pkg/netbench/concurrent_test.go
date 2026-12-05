@@ -257,6 +257,39 @@ func TestRunConcurrentDurationMode(t *testing.T) {
 	}
 }
 
+func TestRunConcurrentDurationCancelsInFlightRequest(t *testing.T) {
+	started := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-time.After(500 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	res := RunConcurrent(context.Background(), srv.URL, Config{
+		Duration:    50 * time.Millisecond,
+		Concurrency: 1,
+		Timeout:     2 * time.Second,
+	})
+	select {
+	case <-started:
+	default:
+		t.Fatal("duration run did not start a request")
+	}
+	if res.Duration >= 500*time.Millisecond {
+		t.Fatalf("duration run waited for in-flight request: %v", res.Duration)
+	}
+	if res.Succeeded != 0 {
+		t.Fatalf("succeeded = %d, want cancellation before the response", res.Succeeded)
+	}
+	if res.Failed == 0 {
+		t.Fatal("duration cancellation produced no failed sample")
+	}
+}
+
 func TestRunConcurrentContextCancel(t *testing.T) {
 	srv, _ := newTestServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
