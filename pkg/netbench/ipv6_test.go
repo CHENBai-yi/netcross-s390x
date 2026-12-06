@@ -161,6 +161,12 @@ func TestProbeDualStackClosedPort(t *testing.T) {
 	if res.Error == "" {
 		t.Fatal("expected a connect error")
 	}
+	if res.IPv4Error == "" {
+		t.Fatal("expected the IPv4-specific connect error")
+	}
+	if res.IPv6Error != "" {
+		t.Fatalf("unexpected IPv6 error for IPv4-only target: %q", res.IPv6Error)
+	}
 }
 
 func TestRunConcurrentFamilyIPv4(t *testing.T) {

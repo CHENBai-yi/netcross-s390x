@@ -279,6 +279,9 @@ func TestExporterIPv6Metrics(t *testing.T) {
 	}
 	_ = labelledValue(t, body, "netcross_target_has_ipv6", target)
 	_ = labelledValue(t, body, "netcross_happy_eyeballs_penalty_seconds", target)
+	if !strings.Contains(body, "netcross_target_family_error{target=\""+target+"\",family=\"ipv4\",error=\"\"} 0") {
+		t.Errorf("missing zero IPv4 family error series")
+	}
 }
 
 func TestExporterCountersMatchResults(t *testing.T) {

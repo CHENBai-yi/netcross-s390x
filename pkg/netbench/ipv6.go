@@ -85,6 +85,8 @@ type DualStackResult struct {
 	IPv6Addr  string        `json:"ipv6_addr,omitempty"`
 	IPv4RTT   time.Duration `json:"ipv4_rtt_ns,omitempty"`
 	IPv6RTT   time.Duration `json:"ipv6_rtt_ns,omitempty"`
+	IPv4Error string        `json:"ipv4_error,omitempty"`
+	IPv6Error string        `json:"ipv6_error,omitempty"`
 	// HappyEyeballsMs is the measured penalty for trying IPv6 first when the
 	// host has no usable IPv6 route: the resolver waits out the connect
 	// timeout before falling back to IPv4. It is the number that justifies
@@ -128,17 +130,20 @@ func ProbeDualStack(ctx context.Context, hostport string, defaultPort int, timeo
 
 	if res.HasIPv4 {
 		res.IPv4Addr = net.JoinHostPort(v4[0], port)
-		res.IPv4RTT, res.Error = dialOnce(ctx, res.IPv4Addr, "tcp4", timeout)
+		res.IPv4RTT, res.IPv4Error = dialOnce(ctx, res.IPv4Addr, "tcp4", timeout)
 		if res.IPv4RTT > 0 {
-			res.Error = ""
+			res.IPv4Error = ""
+		} else {
+			res.Error = res.IPv4Error
 		}
 	}
 	if res.HasIPv6 {
 		res.IPv6Addr = net.JoinHostPort(v6[0], port)
-		var v6err string
-		res.IPv6RTT, v6err = dialOnce(ctx, res.IPv6Addr, "tcp6", timeout)
-		if v6err != "" && res.Error == "" {
-			res.Error = v6err
+		res.IPv6RTT, res.IPv6Error = dialOnce(ctx, res.IPv6Addr, "tcp6", timeout)
+		if res.IPv6RTT > 0 {
+			res.IPv6Error = ""
+		} else if res.Error == "" {
+			res.Error = res.IPv6Error
 		}
 	}
 

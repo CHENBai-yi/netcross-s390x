@@ -467,6 +467,13 @@ func (e *Exporter) render(b *strings.Builder, snap Snapshot) {
 	}
 	b.WriteString("\n")
 
+	writeHelp(b, "netcross_target_family_error", "1 when the target failed to connect over the labeled address family", "gauge")
+	for _, d := range snap.DualStack {
+		writeFamilyError(b, d.Target, "ipv4", d.IPv4Error)
+		writeFamilyError(b, d.Target, "ipv6", d.IPv6Error)
+	}
+	b.WriteString("\n")
+
 	writeHelp(b, "netcross_happy_eyeballs_penalty_seconds", "Extra latency paid when IPv6 is advertised but slower or unusable", "gauge")
 	for _, d := range snap.DualStack {
 		fmt.Fprintf(b, "netcross_happy_eyeballs_penalty_seconds{target=%q} %.6f\n",
@@ -561,6 +568,14 @@ func (e *Exporter) render(b *strings.Builder, snap Snapshot) {
 	} else {
 		fmt.Fprintf(b, "netcross_last_collect_timestamp_seconds %d\n", snap.At.Unix())
 	}
+}
+
+func writeFamilyError(b *strings.Builder, target, family, errText string) {
+	if errText == "" {
+		fmt.Fprintf(b, "netcross_target_family_error{target=%q,family=%q,error=\"\"} 0\n", target, family)
+		return
+	}
+	fmt.Fprintf(b, "netcross_target_family_error{target=%q,family=%q,error=%q} 1\n", target, family, errText)
 }
 
 func writeHelp(b *strings.Builder, name, help, typ string) {
