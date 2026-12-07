@@ -268,7 +268,11 @@ func RunConcurrent(ctx context.Context, url string, cfg Config) ConcurrentResult
 		go func() {
 			defer wg.Done()
 			for {
-				if ctx.Err() != nil {
+				// Check the derived context, not only the caller context: in
+				// duration mode runCtx carries the hard run-window deadline.
+				// This closes the boundary race where a worker could begin one
+				// more request after the window had expired.
+				if runCtx.Err() != nil {
 					return
 				}
 				if !deadline.IsZero() && time.Now().After(deadline) {

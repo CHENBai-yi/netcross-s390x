@@ -290,6 +290,55 @@ func TestRunConcurrentDurationCancelsInFlightRequest(t *testing.T) {
 	}
 }
 
+func TestRunConcurrentFixedRequestBudgetAtConcurrencyBoundary(t *testing.T) {
+	var hits int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&hits, 1)
+		time.Sleep(25 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	res := RunConcurrent(context.Background(), srv.URL, Config{
+		Requests:    1,
+		Concurrency: 8,
+		Timeout:     time.Second,
+	})
+	if res.Requests != 1 || res.Succeeded != 1 {
+		t.Fatalf("result = requests:%d succeeded:%d, want exactly one successful request", res.Requests, res.Succeeded)
+	}
+	if got := atomic.LoadInt64(&hits); got != 1 {
+		t.Fatalf("server saw %d requests, want exactly 1", got)
+	}
+}
+
+func TestRunConcurrentDurationWindowStopsAllWorkers(t *testing.T) {
+	var hits int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&hits, 1)
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	res := RunConcurrent(context.Background(), srv.URL, Config{
+		Duration:    20 * time.Millisecond,
+		Concurrency: 4,
+		Timeout:     time.Second,
+	})
+	if res.Duration >= 100*time.Millisecond {
+		t.Fatalf("duration run waited for a worker after the deadline: %v", res.Duration)
+	}
+	got := atomic.LoadInt64(&hits)
+	if got > 4 {
+		t.Fatalf("server saw %d requests, want at most one wave of 4", got)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if later := atomic.LoadInt64(&hits); later != got {
+		t.Fatalf("server saw %d requests after return, had %d at return", later, got)
+	}
+}
+
 func TestRunConcurrentContextCancel(t *testing.T) {
 	srv, _ := newTestServer(t)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -9,8 +9,8 @@ item is intended to produce a reviewable code or test change.
    than silently empty or reconstructed from summaries. Add deterministic tests.
 2. Add explicit aggregate (`target="all"`) Prometheus series for latency,
    jitter, throughput, success rate, and phase tails.
-3. Add duration-window tests for worker-pool stop behavior and request counts,
-   including context cancellation and deadline boundaries.
+3. [done] Add duration-window tests for worker-pool stop behavior and request
+   counts, including context cancellation and deadline boundaries.
 4. Add IPv4/IPv6 reachability error labels and tests for family-specific dial
    failures, keeping forced `tcp4`/`tcp6` semantics observable.
 5. Add wire-frame golden vectors for header/TLV compatibility and malformed
