@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/CHENBai-yi/netcross-s390x/pkg/jitter"
 )
 
 // newTestServer starts a local HTTP server and returns it with its URL. Tests
@@ -605,6 +607,28 @@ func TestAggregateComputesJitterInSequenceOrder(t *testing.T) {
 	// 0.3046875ms; completion order would produce a different value.
 	if got.Jitter.JitterMs < 0.3046 || got.Jitter.JitterMs > 0.3048 {
 		t.Fatalf("jitter = %vms, want about 0.3047ms", got.Jitter.JitterMs)
+	}
+}
+
+func TestAggregateRebasesPerTargetSequencesForJitter(t *testing.T) {
+	in := []ConcurrentResult{
+		{Duration: time.Second, samples: []Sample{
+			{Seq: 1, OK: true, Phases: PhaseTiming{Total: 10 * time.Millisecond}},
+			{Seq: 2, OK: true, Phases: PhaseTiming{Total: 20 * time.Millisecond}},
+		}},
+		{Duration: time.Second, samples: []Sample{
+			{Seq: 1, OK: true, Phases: PhaseTiming{Total: 100 * time.Millisecond}},
+			{Seq: 2, OK: true, Phases: PhaseTiming{Total: 110 * time.Millisecond}},
+		}},
+	}
+
+	got := AggregateTotal(in)
+	want := jitter.Calculate([]time.Duration{
+		10 * time.Millisecond, 20 * time.Millisecond,
+		100 * time.Millisecond, 110 * time.Millisecond,
+	}, 4)
+	if got.Jitter.JitterMs != want.JitterMs {
+		t.Fatalf("aggregate jitter = %vms, want target-order value %vms", got.Jitter.JitterMs, want.JitterMs)
 	}
 }
 

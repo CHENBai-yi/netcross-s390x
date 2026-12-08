@@ -552,11 +552,30 @@ func AggregateTotal(results []ConcurrentResult) ConcurrentResult {
 	var (
 		dur        time.Duration
 		allSamples []Sample
+		seqOffset  int
 	)
 	for _, r := range results {
 		dur += r.Duration
 		if r.samples != nil {
-			allSamples = append(allSamples, r.samples...)
+			// Each target starts its request sequence at one. Rebase the
+			// samples before combining targets so aggregate jitter follows
+			// target execution order instead of interleaving equal sequence
+			// numbers from different targets.
+			maxSeq := 0
+			for _, sample := range r.samples {
+				if sample.Seq > maxSeq {
+					maxSeq = sample.Seq
+				}
+			}
+			for _, sample := range r.samples {
+				sample.Seq += seqOffset
+				allSamples = append(allSamples, sample)
+			}
+			if maxSeq > 0 {
+				seqOffset += maxSeq
+			} else {
+				seqOffset += len(r.samples)
+			}
 			continue
 		}
 		// Keep deterministic summary-only callers compatible. Production
