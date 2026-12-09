@@ -553,7 +553,9 @@ func AggregateTotal(results []ConcurrentResult) ConcurrentResult {
 		dur        time.Duration
 		allSamples []Sample
 		seqOffset  int
+		summary    ConcurrentResult
 	)
+	summary.Errors = make(map[string]int)
 	for _, r := range results {
 		dur += r.Duration
 		if r.samples != nil {
@@ -580,12 +582,11 @@ func AggregateTotal(results []ConcurrentResult) ConcurrentResult {
 		}
 		// Keep deterministic summary-only callers compatible. Production
 		// results always carry samples; synthetic/API callers may not.
-		total.Requests += r.Requests
-		total.Succeeded += r.Succeeded
-		total.Failed += r.Failed
-		total.RPS += r.RPS
+		summary.Requests += r.Requests
+		summary.Succeeded += r.Succeeded
+		summary.Failed += r.Failed
 		for k, v := range r.Errors {
-			total.Errors[k] += v
+			summary.Errors[k] += v
 		}
 	}
 
@@ -595,6 +596,22 @@ func AggregateTotal(results []ConcurrentResult) ConcurrentResult {
 		aggregate(&total, allSamples)
 		total.Target = "all"
 		total.samples = allSamples
+		total.Requests += summary.Requests
+		total.Succeeded += summary.Succeeded
+		total.Failed += summary.Failed
+		for k, v := range summary.Errors {
+			total.Errors[k] += v
+		}
+	} else {
+		total.Requests = summary.Requests
+		total.Succeeded = summary.Succeeded
+		total.Failed = summary.Failed
+		total.Errors = summary.Errors
+		for _, r := range results {
+			if r.samples == nil {
+				total.RPS += r.RPS
+			}
+		}
 	}
 	total.Duration = dur
 	if total.Duration > 0 && total.Requests > 0 && len(allSamples) > 0 {
