@@ -21,8 +21,8 @@ Items 1–4 are already implemented in the current history:
 
 ## Ordered work queue
 
-5. [ ] Add wire-frame golden vectors for header/TLV compatibility and malformed
-   length/checksum rejection across architectures.
+5. [x] Add wire-frame golden vectors for header/TLV compatibility and malformed
+   length/checksum rejection across architectures. (Completed 2026-12-10)
 6. [ ] Add Prometheus label escaping tests for target names and error reasons.
 7. [ ] Add throughput accounting tests covering request body drain, timeout, and
    failed-request exclusion from successful latency distributions.

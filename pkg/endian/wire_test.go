@@ -394,6 +394,94 @@ func TestFrameCarriesTLVPayload(t *testing.T) {
 	}
 }
 
+// knownTLVFrame is an architecture-neutral golden vector for a complete frame
+// containing target, latency, and status TLVs. The bytes and CRC-32C were
+// generated with a standalone bitwise Castagnoli implementation, not Encode or
+// Checksum, so this catches host-order regressions on both s390x and little-
+// endian builders.
+var knownTLVFrame = []byte{
+	0x4e, 0x43, 0x52, 0x53, 0x01, 0x01, 0x00, 0x02,
+	0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x21,
+	0x09, 0x9c, 0xd3, 0x7c,
+	0x00, 0x01, 0x00, 0x0b, 'e', 'x', 'a', 'm', 'p', 'l', 'e', ':', '4', '4', '3',
+	0x00, 0x02, 0x00, 0x08, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+	0x00, 0x03, 0x00, 0x02, 0x00, 0xc8,
+}
+
+func TestFrameWithTLVMatchesGoldenVector(t *testing.T) {
+	records := []Record{
+		{Tag: TagTarget, Value: []byte("example:443")},
+		{Tag: TagLatencyNs, Value: []byte{1, 2, 3, 4, 5, 6, 7, 8}},
+		{Tag: TagStatus, Value: []byte{0, 200}},
+	}
+	payload, err := EncodeTLV(records)
+	if err != nil {
+		t.Fatalf("EncodeTLV: %v", err)
+	}
+	got, err := (Frame{Type: MsgProbeResp, Sequence: 0x01020304, Payload: payload}).Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !bytes.Equal(got, knownTLVFrame) {
+		t.Fatalf("frame/TLV golden vector mismatch\n got % x\nwant % x", got, knownTLVFrame)
+	}
+}
+
+func TestDecodeFrameWithTLVGoldenVector(t *testing.T) {
+	f, err := DecodeFrame(knownTLVFrame)
+	if err != nil {
+		t.Fatalf("DecodeFrame: %v", err)
+	}
+	if f.Type != MsgProbeResp || f.Sequence != 0x01020304 {
+		t.Fatalf("header = type %v sequence 0x%08x", f.Type, f.Sequence)
+	}
+	records, err := DecodeTLV(f.Payload)
+	if err != nil {
+		t.Fatalf("DecodeTLV: %v", err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("records = %d, want 3", len(records))
+	}
+	if target, ok := Lookup(records, TagTarget); !ok || string(target) != "example:443" {
+		t.Fatalf("target = %q, present=%v", target, ok)
+	}
+	if latency, ok := Lookup(records, TagLatencyNs); !ok || binary.BigEndian.Uint64(latency) != 0x0102030405060708 {
+		t.Fatalf("latency = % x, present=%v", latency, ok)
+	}
+	if status, ok := Lookup(records, TagStatus); !ok || binary.BigEndian.Uint16(status) != 200 {
+		t.Fatalf("status = % x, present=%v", status, ok)
+	}
+}
+
+func TestGoldenFrameRejectsMalformedLengthAndChecksum(t *testing.T) {
+	t.Run("declared payload overruns frame", func(t *testing.T) {
+		bad := append([]byte(nil), knownTLVFrame...)
+		binary.BigEndian.PutUint32(bad[12:16], uint32(len(bad)-HeaderSize+1))
+		if _, err := DecodeFrame(bad); !errors.Is(err, ErrShortFrame) {
+			t.Fatalf("want ErrShortFrame, got %v", err)
+		}
+	})
+	t.Run("checksum rejects mutated TLV", func(t *testing.T) {
+		bad := append([]byte(nil), knownTLVFrame...)
+		bad[HeaderSize+4] ^= 0x01
+		if _, err := DecodeFrame(bad); !errors.Is(err, ErrChecksum) {
+			t.Fatalf("want ErrChecksum, got %v", err)
+		}
+	})
+	t.Run("TLV length overruns checksummed payload", func(t *testing.T) {
+		bad := append([]byte(nil), knownTLVFrame...)
+		binary.BigEndian.PutUint16(bad[HeaderSize+2:HeaderSize+4], 0xffff)
+		binary.BigEndian.PutUint32(bad[16:20], Checksum(bad[:16], bad[HeaderSize:]))
+		f, err := DecodeFrame(bad)
+		if err != nil {
+			t.Fatalf("DecodeFrame: %v", err)
+		}
+		if _, err := DecodeTLV(f.Payload); !errors.Is(err, ErrTLVTruncated) {
+			t.Fatalf("want ErrTLVTruncated, got %v", err)
+		}
+	})
+}
+
 func BenchmarkFrameEncode(b *testing.B) {
 	payload := bytes.Repeat([]byte{0x42}, 512)
 	f := Frame{Type: MsgProbeResp, Sequence: 1, Payload: payload}
