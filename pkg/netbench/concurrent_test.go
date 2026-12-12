@@ -216,6 +216,40 @@ func TestRunConcurrentConnectionRefused(t *testing.T) {
 	}
 }
 
+func TestDoRequestDrainsResponseBodyBoundedly(t *testing.T) {
+	body := &countingReadCloser{reader: strings.NewReader(strings.Repeat("x", 64<<10))}
+	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body}, nil
+	})}
+	sample := doRequest(context.Background(), client, "http://example.invalid", 0, time.Second)
+	if !sample.OK {
+		t.Fatalf("request failed: %+v", sample)
+	}
+	if body.read != 32<<10 {
+		t.Errorf("drained %d bytes, want bounded drain of %d", body.read, 32<<10)
+	}
+	if !body.closed {
+		t.Error("response body was not closed")
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type countingReadCloser struct {
+	reader *strings.Reader
+	read   int
+	closed bool
+}
+
+func (b *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := b.reader.Read(p)
+	b.read += n
+	return n, err
+}
+func (b *countingReadCloser) Close() error { b.closed = true; return nil }
+
 func TestRunConcurrentTimeout(t *testing.T) {
 	// A handler that blocks past the client timeout.
 	block := make(chan struct{})
@@ -236,6 +270,9 @@ func TestRunConcurrentTimeout(t *testing.T) {
 	}
 	if _, ok := res.Errors["timeout"]; !ok {
 		t.Fatalf("expected a timeout bucket, got %v", res.Errors)
+	}
+	if res.Latency.Count != 0 {
+		t.Fatalf("timed-out requests must not contribute successful latency, got %d samples", res.Latency.Count)
 	}
 }
 

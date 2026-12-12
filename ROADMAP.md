@@ -23,9 +23,11 @@ Items 1–4 are already implemented in the current history:
 
 5. [x] Add wire-frame golden vectors for header/TLV compatibility and malformed
    length/checksum rejection across architectures. (Completed 2026-12-10)
-6. [ ] Add Prometheus label escaping tests for target names and error reasons.
-7. [ ] Add throughput accounting tests covering request body drain, timeout, and
-   failed-request exclusion from successful latency distributions.
+6. [ ] SKIPPED (2026-12-11): Prometheus label escaping was not completed because
+   the prior gateway run reported all accounts ineligible; forward-queue policy
+   forbids backfilling this item.
+7. [x] Add throughput accounting tests covering request body drain, timeout, and
+   failed-request exclusion from successful latency distributions. (Completed 2026-12-12)
 8. [ ] Add a bounded baseline comparison for latency/jitter regressions with
    JSON and text output tests.
 9. [ ] Refresh benchmark documentation from reproducible native s390x runs and
