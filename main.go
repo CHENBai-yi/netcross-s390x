@@ -21,7 +21,7 @@ import (
 )
 
 // version is stamped at build time with -ldflags "-X main.version=...".
-var version = "0.3.0"
+var version = "0.4.0"
 
 // defaultTargets is the probe set used when -targets is not supplied. All
 // three are anycast resolvers, so the measurement reflects the path from this
