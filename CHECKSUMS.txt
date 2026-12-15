@@ -1,3 +1,12 @@
-8f7514fc60c688abb52bb0b6e67f2e39fdd2a01ba8702d9446f33a8c83a52290  netcross-linux-amd64
-5daa2157cff852f89c8ff2174816e9721c04990c3afaa931b1aabe8d7a5e5a9d  netcross-linux-arm64
-d5bf0df7810a13b4904912a7cbfba5dbd77ab8db9d8ef99ec220a32e429a95a6  netcross-linux-s390x
+# sha256 checksums for netcross-s390x release assets.
+# Verify a downloaded asset with:  sha256sum -c CHECKSUMS.txt
+
+# ---- v0.4.0 (2026-12-15), built from commit a4448ef, go1.23.2 linux/s390x ----
+a1d20d2caae4a4639bf77a8d5777b2a0e6be860cdf18f93949638c6909bf2132  netcross-linux-amd64
+c7650db67b8f8c93e8ba299c10a0b9cc4ed594ef5882ada36c428000cf9cf10d  netcross-linux-arm64
+a78add44b94b42a71355676e30ef1cfb69f6b6befe9cf9b837e0565df28e9d97  netcross-linux-s390x
+
+# ---- v0.3.0 (2026-11-18), superseded, kept so older downloads still verify ----
+8f7514fc60c688abb52bb0b6e67f2e39fdd2a01ba8702d9446f33a8c83a52290  netcross-linux-amd64.v0.3.0
+5daa2157cff852f89c8ff2174816e9721c04990c3afaa931b1aabe8d7a5e5a9d  netcross-linux-arm64.v0.3.0
+d5bf0df7810a13b4904912a7cbfba5dbd77ab8db9d8ef99ec220a32e429a95a6  netcross-linux-s390x.v0.3.0

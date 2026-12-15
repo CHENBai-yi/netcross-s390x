@@ -68,6 +68,29 @@ The project is standard-library only — no third-party modules, no `go.sum`.
 
 ---
 
+## 📦 Releases
+
+[v0.4.0](https://github.com/CHENBai-yi/netcross-s390x/releases/tag/v0.4.0) is the
+current release: three static `linux` binaries built from the tagged commit
+(`a4448ef`, `vcs.modified=false`) with `CGO_ENABLED=0` and `-trimpath`, plus a
+`CHECKSUMS.txt` attached beside them.
+
+- `netcross-linux-s390x` — 6,357,144 B, ELF 64-bit **MSB**, IBM S/390, statically linked
+- `netcross-linux-amd64` — 6,037,656 B, ELF 64-bit LSB, x86-64, statically linked
+- `netcross-linux-arm64` — 5,767,320 B, ELF 64-bit LSB, ARM aarch64, statically linked
+
+```bash
+sha256sum -c CHECKSUMS.txt
+./netcross-linux-s390x --version
+# NetCross-s390x v0.4.0 (IBM LinuxONE & Multi-Arch Edition)
+# Runtime: Arch: linux/s390x | Endianness: Big-Endian (BE - IBM s390x native)
+./netcross-linux-s390x -format prometheus | grep -c '^# HELP'
+# 40
+```
+
+The amd64 and arm64 binaries are cross-compiled from the same s390x host and exist
+so the big-endian wire format can be exercised against a little-endian peer.
+
 ## 📋 Architecture & Data Flow
 
 ```
