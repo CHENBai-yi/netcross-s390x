@@ -756,10 +756,12 @@ from a prior run:
 | Go | `go1.23.2 linux/s390x` | `go version` |
 | STFLE facilities | 92 installed, including 17/57/76/77/86/146/155 | `/proc/cpuinfo` `facilities` line |
 
-The facility bits listed are the ones the crypto and vector paths depend on:
-`17` is MSA level 1, `57`/`76`/`77` are MSA extensions 4/3/4, `86` is MSA
-extension 5, and `146`/`155` are the message-security and vector-enhancement
-facilities the standard library's s390x paths gate on. The tool prints this
+The facility bits listed are the ones the crypto paths depend on, using the bit
+numbers from the z/Architecture POP and QEMU's `cpu_features_def.h.inc`:
+`17` is the MSA base facility, `57`/`76`/`77` are message-security-assist
+extensions 5/3/4, `86` is extension 12, `146` is extension 8 and `155` is
+extension 9, so CPACF beyond MSA-8 is installed. The standard library gates its
+s390x crypto and `hash/crc32` vector paths on these same bits. The tool prints this
 line itself:
 
 ```console
