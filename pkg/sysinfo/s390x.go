@@ -71,6 +71,12 @@ func ParseCPUInfo(r io.Reader) HardwareProfile {
 // parseFacilityLine decodes the numeric facility list on the `facilities`
 // line. Non-numeric and out-of-range tokens are skipped, so a malformed or
 // future /proc/cpuinfo cannot crash the process.
+//
+// The tokens are facility *numbers* in decimal, not bitmap words and not hex:
+// `facilities : 0 1 2 3 4 6 ...` is the STFLE doublewords already expanded by
+// the kernel into one number per installed bit. Parsing them as hex would
+// silently reinterpret the token `10` as facility 16 and `20` as 32, so a
+// machine would be reported as having facilities it does not.
 func parseFacilityLine(s string) FacilitySet {
 	var nums []int
 	for _, tok := range strings.Fields(s) {

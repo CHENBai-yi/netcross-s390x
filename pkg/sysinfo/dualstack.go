@@ -153,6 +153,10 @@ func ParseIfInet6(r io.Reader) ([]IPv6Interface, error) {
 		if len(fields[0]) != 32 {
 			return out, fmt.Errorf("line %d: address field is %d hex chars, want 32", lineNo, len(fields[0]))
 		}
+		// The kernel prints the address as 32 hex chars in network (big-endian)
+		// order, so hex.DecodeString yields the wire bytes directly on every
+		// architecture. No byte swap here: this is the one place where s390x's
+		// native order and the file format already agree.
 		raw, err := hex.DecodeString(fields[0])
 		if err != nil {
 			return out, fmt.Errorf("line %d: bad hex address: %w", lineNo, err)

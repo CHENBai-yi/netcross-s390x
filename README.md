@@ -35,10 +35,11 @@ The project is standard-library only — no third-party modules, no `go.sum`.
   measurement. Address-family capability is read from `/proc/net/if_inet6`
   directly, so "IPv6 is enabled" and "IPv6 can actually reach a peer" are
   reported as two different facts.
-- **Prometheus exporter** — 39 metric families covering latency percentiles,
-  phase timings and their tails, phase share ratios, throughput, concurrency,
-  dual-stack state and error reasons. The v0.2 series names are still emitted as
-  aliases.
+- **Prometheus exporter** — 41 metric families (40 on a scrape with no probe
+  failures; `netcross_probe_errors_total` is only emitted when at least one
+  probe failed) covering latency percentiles, phase timings and their tails,
+  phase share ratios, throughput, concurrency, dual-stack state and error
+  reasons. The v0.2 series names are still emitted as aliases.
 - **Foreign byte-order diagnosis** — a received frame that fails to decode is
   audited under both byte orders: the magic word and the payload length act as
   two independent witnesses, so a peer that serialised with host byte order is
@@ -307,23 +308,26 @@ to open, and it bounds memory on the 2-vCPU host this is developed on.
 
 40 requests against `1.1.1.1:443` from the LinuxONE III guest this is developed
 on (machine type 9175, 2 vCPU), via `./netcross -requests 40 -concurrency N`.
-Re-measured on 2026-11-30 against the current binary:
+Measured on 2026-12-15 against the v0.3.0 binary:
 
 | Concurrency | P50 (ms) | P90 (ms) | P99 (ms) | req/s |
 |---:|---:|---:|---:|---:|
-| 1 | 61.06 | 73.98 | 106.70 | 15.5 |
-| 2 | 62.38 | 80.98 | 85.24 | 30.5 |
-| 4 | 61.69 | 82.47 | 89.47 | 58.2 |
-| 8 | 62.95 | 70.28 | 77.61 | 114.4 |
-| 16 | 68.34 | 79.54 | 98.99 | 187.7 |
+| 1 | 85.05 | 102.11 | 140.92 | 11.5 |
+| 2 | 78.01 | 97.53 | 127.25 | 24.1 |
+| 4 | 76.19 | 94.05 | 97.30 | 50.0 |
+| 8 | 80.76 | 102.84 | 153.04 | 86.0 |
+| 16 | 83.89 | 100.36 | 118.03 | 156.7 |
 
-Throughput scales close to linearly to 16 in-flight requests — 15.5 req/s on one
-connection to 187.7 req/s on sixteen, a 12× gain — while P50 moves only from
-61.1 ms to 68.3 ms (+12%): the round trip is dominated by the ~60 ms path to the
-anycast edge, not by the guest. P99 is the column that moves — on a single
-connection it reaches 107 ms, 1.75× the median, which is the shape you expect
-when a request loses a scheduling race on a shared LPAR, and the pool absorbs it
-as concurrency rises (77.6 ms at 8).
+Throughput scales close to linearly to 16 in-flight requests — 11.5 req/s on one
+connection to 156.7 req/s on sixteen, a 13.6× gain — while P50 stays inside
+76–85 ms across the whole sweep: the round trip is dominated by the ~80 ms path
+to the anycast edge, not by the guest. P99 is the column that moves, and it does
+not move monotonically: 140.92 ms at concurrency 1 (1.66× the median), its
+worst value 153.04 ms at concurrency 8, then back to 118.03 ms at 16. That is
+the shape you expect when a request loses a scheduling race on a shared LPAR —
+the tail is set by which request happens to collide with a steal, not by the
+pool size — and it is why the tail is reported per phase rather than as a single
+summary number.
 
 ### Percentiles, not means
 
@@ -336,20 +340,20 @@ which matters precisely when the tail is what you are reporting.
 
 ### Phase breakdown
 
-`./netcross -requests 50 -concurrency 8` against the three default anycast
-resolvers:
+`./netcross -requests 30 -concurrency 6` against the three default anycast
+resolvers, measured on 2026-12-15:
 
 ```
 TARGET               OK/REQ   P50 ms   P90 ms   P99 ms      req/s
-cloudflare-dns        50/50    64.98    76.53    83.06      110.8
-google-dns            50/50    47.93    58.09    64.01      146.8
-quad9-dns             50/50    26.26    44.89    66.73      247.0
+cloudflare-dns        30/30    87.53   104.70   112.47       62.0
+google-dns            30/30    62.95    95.31   166.81       68.1
+quad9-dns             30/30    26.12    27.36    28.61      224.5
 
 Phase breakdown (p50, milliseconds)
   TARGET                  TCP        TLS       TTFB      OTHER      TOTAL
-  cloudflare-dns         4.05       6.60      23.43      25.82      64.98
-  google-dns             3.58      12.02       5.57      25.23      47.93
-  quad9-dns              7.96       9.54       7.69       0.05      26.26
+  cloudflare-dns         7.97       9.99      34.72      33.30      87.53
+  google-dns             9.74      17.57      11.10      25.19      62.95
+  quad9-dns              8.04       9.56       8.14       0.04      26.12
 ```
 
 `OTHER` is the residual between the total and the four measured phases — the
@@ -361,12 +365,13 @@ slow intermediary).
 
 Two things this table shows that a single averaged number would hide:
 
-- Quad9's edge answers in 26 ms while Cloudflare's takes 65 ms from this host,
-  but the *handshake* is not the difference — Quad9's TCP (7.96 ms) and TLS
-  (9.54 ms) are the slowest of the three. The gap is Cloudflare's 23 ms TTFB
-  plus a 26 ms residual.
-- Google's TLS handshake is 12.0 ms against a 3.6 ms TCP connect on the same
-  ~4 ms path, i.e. roughly two extra round trips, consistent with a session
+- Quad9's edge answers in 26 ms while Cloudflare's takes 88 ms from this host,
+  but the *handshake* is not the difference — Cloudflare's TCP (7.97 ms) and
+  TLS (9.99 ms) are the fastest of the three, and Quad9's (8.04 / 9.56 ms) are
+  the same order. The gap is Cloudflare's 34.72 ms TTFB plus a 33.30 ms
+  residual, against Quad9's 8.14 ms TTFB and 0.04 ms residual.
+- Google's TLS handshake is 17.57 ms against a 9.74 ms TCP connect on the same
+  ~3 ms path, i.e. roughly two extra round trips, consistent with a session
   ticket not being reused on a fresh connection.
 
 ### A note on HTTP/2
@@ -411,30 +416,40 @@ dependency, because the exporter runs unprivileged — and separates two facts:
 
 ```console
 $ ./netcross -requests 1 | grep Addressing
-Addressing        : ipv4=1 addr | ipv6=local-only(2 iface) | preferred=ipv4
+Addressing        : ipv4=1 addr | ipv6=global(3 iface) | preferred=ipv6
 ```
 
-This guest has two IPv6 addresses bound — `::1` on `lo` and a `fe80::` link-local
-on `enc1000` — so `netcross_ipv6_enabled` is 1. It has no global-scope address,
-so `netcross_ipv6_available` is 0. A naive `net.InterfaceAddrs()`-based check
-would see the link-local, conclude IPv6 works, and then every probe would stall
-through the happy-eyeballs timeout before falling back to IPv4. Splitting the two
-metrics is what lets a dashboard distinguish "no v6 stack" from "v6 stack, no
-route".
+This guest has three IPv6 addresses bound — `::1` on `lo`, a `fe80::` link-local
+on `enc1000`, and a global `2620:91:0:649:b2:5ff:fe06:f83c/64` on `enc1000`
+from router advertisement — so both `netcross_ipv6_enabled` and
+`netcross_ipv6_available` are 1. A naive `net.InterfaceAddrs()`-based check
+would see only that *some* IPv6 address exists and could not tell the
+link-local-only case apart from this one; splitting the two metrics is what lets
+a dashboard distinguish "no v6 stack" from "v6 stack, no route". The link-local
+case is real and was this host's state before the global prefix was advertised,
+which is why the two are separate facts rather than one.
 
-`-ipv6` pins the family and refuses to fall back:
+`-ipv6` pins the family and refuses to fall back. Against a target that has no
+v6 address, the result is zero successes rather than a silent v4 answer:
 
 ```console
 $ ./netcross -ipv6 -requests 2 -targets 1.1.1.1:443
 Address family    : tcp6 (forced)
 TARGET               OK/REQ   P50 ms   P90 ms   P99 ms      req/s
-1.1.1.1:443             0/2     0.00     0.00     0.00    20079.7
+1.1.1.1:443             0/2     0.00     0.00     0.00     2268.7
 ```
 
-Zero successes is the correct answer: there is no IPv6 route to that address, and
-silently succeeding over IPv4 would make the flag meaningless. The daemon mode
-additionally prints a warning at startup when `-ipv6` is set without a global
-address.
+Zero successes is the correct answer: `1.1.1.1` is an IPv4 literal with no AAAA
+record, and silently succeeding over IPv4 would make the flag meaningless. The
+daemon mode additionally prints a warning at startup when `-ipv6` is set without
+a global address. Against a target that *does* have v6, the same flag works:
+
+```console
+$ ./netcross -ipv6 -requests 2 -targets '[2606:4700:4700::1111]:443'
+Address family    : tcp6 (forced)
+TARGET               OK/REQ   P50 ms   P90 ms   P99 ms      req/s
+[2606:4700:4700...      2/2    71.53    83.08    83.08       12.9
+```
 
 ### Per-target reachability
 
@@ -442,19 +457,32 @@ address.
 reporting the family that is actually faster and the penalty paid when IPv6 is
 advertised but slower or unusable:
 
-```
+```console
+$ ./netcross -requests 3 | tail -6
 Address family reachability
   TARGET             IPv4   IPv6     v4 RTT     v6 RTT
-  cloudflare-dns      yes      -    3.88 ms          -
-  google-dns          yes      -    4.08 ms          -
-  quad9-dns           yes      -    7.86 ms          -
+  cloudflare-dns      yes      -    3.69 ms          -
+  google-dns          yes      -    3.05 ms          -
+  quad9-dns           yes      -    8.30 ms          -
 ```
+
+The resolver *names* are hostnames, so the reachability table shows the v6
+column empty even though the host has a global v6 address — the `-targets`
+defaults resolve over IPv4 here. Passing a v6 literal, as in the `-ipv6`
+example above, exercises the v6 path and reports it.
 
 ---
 
 ## 📊 Prometheus Metrics
 
-`netcross -listen :9100` serves `text/plain; version=0.0.4`. 40 metric families:
+`netcross -listen :9100` serves `text/plain; version=0.0.4`. 41 metric families
+in total; 40 of them are unconditional and `netcross_probe_errors_total` is
+emitted only when a probe actually failed, so a healthy scrape has 40:
+
+```console
+$ curl -s http://127.0.0.1:9100/metrics | grep -c '^# HELP netcross'
+40
+```
 
 ### System & capability
 
@@ -530,6 +558,7 @@ query can tell "not measured" from "measured and genuinely zero".
 |---|---|---|
 | `netcross_target_has_ipv4` | gauge | Target resolves to an IPv4 address |
 | `netcross_target_has_ipv6` | gauge | Target resolves to an IPv6 address |
+| `netcross_target_family_error{target,family,error}` | gauge | 1 when the target failed to connect over the labeled family (`ipv4`/`ipv6`); emitted at 0 with an empty `error` label when that family succeeded |
 | `netcross_happy_eyeballs_penalty_seconds` | gauge | Extra latency when v6 is advertised but slow/unusable |
 
 ### Backwards compatibility
@@ -550,15 +579,15 @@ netcross_system_info{arch="s390x",machine_type="9175",num_cpu="2",endianness="bi
 
 # HELP netcross_ipv6_available 1 when a global-scope IPv6 address is bound and usable for remote probes
 # TYPE netcross_ipv6_available gauge
-netcross_ipv6_available 0
+netcross_ipv6_available 1
 
 # HELP netcross_probe_latency_p50_seconds Median end-to-end request latency
 # TYPE netcross_probe_latency_p50_seconds gauge
-netcross_probe_latency_p50_seconds{target="cloudflare-dns"} 0.085880
+netcross_probe_latency_p50_seconds{target="1.1.1.1:443"} 0.060328
 
-# HELP netcross_probe_tcp_connect_seconds TCP handshake duration in seconds
-# TYPE netcross_probe_tcp_connect_seconds gauge
-netcross_probe_tcp_connect_seconds{target="cloudflare-dns"} 0.008400
+# HELP netcross_tcp_connect_seconds TCP handshake duration (SYN to SYN-ACK)
+# TYPE netcross_tcp_connect_seconds gauge
+netcross_tcp_connect_seconds{target="1.1.1.1:443"} 0.003573
 ```
 
 Every series is emitted with a matching `HELP` and `TYPE` line, which is what
@@ -571,15 +600,17 @@ verify that pairing rather than trusting it.
 
 ```console
 $ go test ./... -count=1
-ok   github.com/CHENBai-yi/netcross-s390x                0.003s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/endian     0.032s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/exporter   0.398s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/jitter     0.002s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/netbench   0.476s
-ok   github.com/CHENBai-yi/netcross-s390x/pkg/sysinfo    0.004s
+ok   github.com/CHENBai-yi/netcross-s390x                0.006s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/endian     0.047s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/exporter   0.306s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/jitter     0.001s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/netbench   1.175s
+ok   github.com/CHENBai-yi/netcross-s390x/pkg/sysinfo    0.021s
 ```
 
-234 test and benchmark functions across six packages. The `pkg/endian` tests assert against **literal
+247 test and benchmark functions across six packages — 240 `func Test*` and 7
+`func Benchmark*`, in 16 production `.go` files and 17 `_test.go` files totalling
+10,063 lines of Go. The `pkg/endian` tests assert against **literal
 byte vectors** — including a CRC-32C computed independently of the package — and
 not only round-trips, because a round-trip test passes on a little-endian host
 that reads back its own mistakes. Network tests use real `httptest` listeners
@@ -589,17 +620,70 @@ rather than a mocked `RoundTripper`, since the phase timings come from
 ### Micro-benchmarks
 
 ```console
-$ go test ./pkg/endian/ -run=XXX -bench=. -benchtime=200x
-BenchmarkBufferPutUint64-2      200      6158 ns/op
-BenchmarkBufferGetUint32-2      200      3730 ns/op
-BenchmarkEndianCheck-2          200       241.1 ns/op
-BenchmarkFrameEncode-2          200       195.3 ns/op    2621.07 MB/s
-BenchmarkFrameDecode-2          200       190.6 ns/op    2685.62 MB/s
+$ go test ./pkg/endian/ -run=XXX -bench=. -benchtime=1s
+goos: linux
+goarch: s390x
+pkg: github.com/CHENBai-yi/netcross-s390x/pkg/endian
+BenchmarkBufferPutUint64-2   	 191125	      6292 ns/op
+BenchmarkBufferGetUint32-2   	 309404	      3953 ns/op
+BenchmarkEndianCheck-2       	6344956	       192.1 ns/op
+BenchmarkFrameEncode-2       	8314500	       156.8 ns/op	3265.52 MB/s
+BenchmarkFrameDecode-2       	7195452	       173.7 ns/op	2947.60 MB/s
+PASS
+ok  	github.com/CHENBai-yi/netcross-s390x/pkg/endian	6.830s
 ```
 
-Frame encode sustains ~2.6 GB/s on a single s390x vCPU including the CRC-32C
-(decode is the same order, ~2.7 GB/s), which is why the checksum is not a
-throughput concern for a telemetry path.
+Frame encode sustains **~3.3 GB/s** on a single s390x vCPU including the CRC-32C
+(decode ~2.9 GB/s), which is why the checksum is not a throughput concern for a
+telemetry path. Measured on 2026-12-15 over 10 runs of
+`-benchtime=1s -count=10`: encode median 3316.24 MB/s (min 3083.50, max
+3603.96), decode median 2958.97 MB/s (min 2784.91, max 3061.42). The CRC is not
+this package's own code: `hash/crc32` dispatches to
+`crc32_s390x.s` when `cpu.S390X.HasVX` is set, i.e. when STFLE facility 129 is
+installed, and falls back to slicing-by-8 otherwise — so the same call is a
+vectorised instruction sequence on Z and a table walk on a machine without the
+vector facility.
+
+---
+
+## 🔬 Why s390x
+
+`s390x` is not "another 64-bit target" for this project; it is the only
+architecture where the assumptions the code is written against are the *native*
+ones, and therefore the only place where a wrong assumption is invisible instead
+of catastrophic.
+
+- **Big-endian wire format.** `s390x` stores `uint32` most-significant byte
+  first, so `encoding/binary.BigEndian` compiles to a plain load. The identical
+  source on `amd64`/`arm64` needs a `BSWAP`, and a hand-rolled `unsafe` cast
+  would silently produce reversed bytes that only a *different* architecture can
+  detect. Developing on the big-endian side means the canonical bytes are the
+  ones the machine naturally emits.
+- **STFLE facility detection.** The `STFLE` instruction returns the
+  installed-facility bitmap, which `/proc/cpuinfo` prints on its `facilities`
+  line. Only a real Z host answers it, so `pkg/sysinfo`'s decoding of the bitmap
+  into `FacilitySet` — bit order, doubleword placement, the 256-bit ceiling —
+  can only be validated natively.
+- **CPACF / MSA.** The project ships no assembly of its own; it inherits the
+  standard library's s390x paths, where `crypto/aes` issues CPACF `KM`/`KMC`
+  when `cpu.S390X.HasAES` is set and `hash/crc32` runs the vectorised
+  Castagnoli routine when `HasVX` is set. Those bits are gated on MSA levels
+  1–5 (STFLE facilities 17–21), which is exactly why the package audits the
+  HWCAP word against the STFLE bitmap instead of trusting either alone.
+- **`/proc/sysinfo`.** The z/VM hypervisor view — machine type, model, LPAR and
+  guest CPU counts — exists only on Z. It is what makes the hardware profile
+  reproducible (see *Validated hardware* below) and what tells a reader whether
+  a measurement came from a 2-vCPU guest or a 20-CPU LPAR. Note that the tool
+  itself reads `/proc/cpuinfo`, `/proc/self/auxv` and `/proc/net/if_inet6`;
+  `/proc/sysinfo` is the operator-side view recorded with each validation.
+- **Why amd64/arm64 CI cannot cover it.** The CI matrix cross-*compiles*
+  `linux/s390x` but never executes it: the test job runs on `ubuntu-latest`
+  (amd64), so `HostOrder()`'s probe, the STFLE bitmap parse, `ParseAuxv`'s
+  native-endian decode and the `/proc/net/if_inet6` path all take their
+  little-endian or absent-file branch in CI. A green amd64 run proves the code
+  compiles and that the byte-vector tests still assert the right literals; it
+  cannot prove the big-endian branch is right. That is the gap the native host
+  exists to close.
 
 ---
 
@@ -634,9 +718,35 @@ which is the wrong shape for what this tool exists to do.
   produces identical bytes on every release.
 - Periodic IPv6 dual-stack reachability sweeps.
 
-**Validated on:** IBM LinuxONE III, machine type `9175`, Ubuntu 22.04 LTS,
-`s390x` big-endian, Go 1.23.2. Frame encode sustains ~4 GB/s per vCPU including
-CRC-32C.
+### Validated hardware
+
+Every number in this section was read from the host on 2026-12-15, not quoted
+from a prior run:
+
+| Property | Value | Source |
+|---|---|---|
+| Machine | IBM `9175`, model `702` (LinuxONE III / z15) | `/proc/sysinfo` |
+| Hypervisor | z/VM `7.3.0` (guest `LOS00871`, 2 of 208 CPUs, 206 reserved) | `/proc/sysinfo` |
+| OS | Ubuntu 22.04.1 LTS | `/etc/os-release` |
+| Kernel | `5.15.0-56-generic` | `uname -r` |
+| Architecture | `s390x`, big-endian | `uname -m` |
+| Go | `go1.23.2 linux/s390x` | `go version` |
+| STFLE facilities | 92 installed, including 17/57/76/77/86/146/155 | `/proc/cpuinfo` `facilities` line |
+
+The facility bits listed are the ones the crypto and vector paths depend on:
+`17` is MSA level 1, `57`/`76`/`77` are MSA extensions 4/3/4, `86` is MSA
+extension 5, and `146`/`155` are the message-security and vector-enhancement
+facilities the standard library's s390x paths gate on. The tool prints this
+line itself:
+
+```console
+$ ./netcross -requests 1 | grep -E 'CPU Topology|Facilities'
+CPU Topology      : 2 Cores | Machine: 9175
+Facilities        : facilities=92 words=4 vector=true vpd=true ve2=true nnpa=true dfp=true idte=false gs=true msa5=true
+```
+
+Frame encode sustains ~3.3 GB/s per vCPU including CRC-32C, measured on this
+host on 2026-12-15 (see *Micro-benchmarks*).
 
 ---
 
@@ -644,3 +754,12 @@ CRC-32C.
 
 Licensed under the [MIT License](./LICENSE). Contributions and PRs for mainframe
 Linux optimizations are warmly welcomed — see [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+### Commit identity
+
+All commits are authored as `ChenBaiYi <79971324+CHENBai-yi@users.noreply.github.com>`, the identity
+GitHub credits for this repository, configured repo-locally so it does not
+depend on a contributor's global Git setup. Earlier history contains three
+spellings of the same person (`ChenBaiYi`, `Chen Baiyi`, `Chen`) from
+machine changes over time; they are one maintainer and are documented rather
+than rewritten. See [AUTHORS.md](./AUTHORS.md).
